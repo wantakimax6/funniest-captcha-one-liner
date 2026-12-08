@@ -31,9 +31,11 @@
 # Validation counts Unicode code points (not UTF-8 bytes and not
 # UTF-16 code units), rejects text that cannot round-trip through
 # UTF-8 unchanged, rejects control characters, Unicode line/paragraph
-# separators and invisible format characters, and the program reads
-# the written file back to confirm it is byte-identical to the
-# validated line before reporting success. The entry line itself is
+# separators and invisible format characters, allows exactly one
+# non-ASCII character — the deliberate em-dash (U+2014) — and the
+# program reads the written file back, in text mode and in raw
+# binary mode, to confirm it is byte-identical to the validated
+# line before reporting success. The entry line itself is
 # untouched by any of that.
 
 import os
@@ -137,6 +139,20 @@ def check_line(line):
             )
     if "  " in line:
         raise ValueError("Line must not contain two spaces in a row.")
+    # Only one non-ASCII character is intentional in this line: the
+    # em-dash (U+2014) after "Congratulations". Any other non-ASCII
+    # character would be a stray paste artifact (a curly quote, a
+    # non-breaking space that slipped past the checks above, a lookalike
+    # letter) that changes what the judge reads while looking identical
+    # on screen. Reject it here so the line stays plain ASCII plus the
+    # single deliberate em-dash.
+    for ch in line:
+        code = ord(ch)
+        if code > 0x7F and code != 0x2014:
+            raise ValueError(
+                "Line must use plain ASCII plus the intentional "
+                "em-dash only (found U+%04X)." % code
+            )
     # The line is the CAPTCHA speaking to the human: it must name the
     # checkbox click it congratulates and the chore it still demands,
     # or it stops matching the bounty brief.
@@ -189,6 +205,22 @@ def main():
             "Written entry is %d bytes, expected %d: the write "
             "re-encoded the text."
             % (len(written.encode("utf-8")), len(LINE.encode("utf-8")))
+        )
+    # Byte-level round trip: the string comparison above can hide a
+    # difference the decoder normalizes away (a BOM the writer added,
+    # a newline translated by the platform, a character re-encoded to
+    # a different but equivalent form). Read the raw bytes and demand
+    # they equal the exact UTF-8 encoding of the validated line, so
+    # what lands on disk is byte-for-byte the line that passed
+    # check_line — including no trailing newline and no BOM.
+    with open(output_path, "rb") as f:
+        raw = f.read()
+    expected = LINE.encode("utf-8")
+    if raw != expected:
+        raise ValueError(
+            "File %s is %d bytes on disk, expected %d: the written "
+            "bytes differ from the validated line."
+            % (output_path, len(raw), len(expected))
         )
     print("Wrote %d characters to %s" % (len(LINE), output_path))
 
